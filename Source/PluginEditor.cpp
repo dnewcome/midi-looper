@@ -6,7 +6,8 @@ MIDISequencerAudioProcessorEditor::MIDISequencerAudioProcessorEditor (MIDISequen
     : AudioProcessorEditor (&p), audioProcessor (p), pianoRoll(p)
 {
     setSize (1200, 600);
-    
+    setWantsKeyboardFocus(true);
+
     // Piano roll
     addAndMakeVisible(pianoRoll);
     
@@ -38,13 +39,6 @@ MIDISequencerAudioProcessorEditor::MIDISequencerAudioProcessorEditor (MIDISequen
         bool isRecording = !audioProcessor.isRecording();
         audioProcessor.setRecording(isRecording);
         recordButton.setButtonText(isRecording ? "Recording..." : "Record");
-        
-        // Auto-start playback when recording
-        if (isRecording && !audioProcessor.isPlaying())
-        {
-            audioProcessor.setPlaying(true);
-            playButton.setButtonText("Playing...");
-        }
     };
     
     // Clear button
@@ -62,6 +56,16 @@ MIDISequencerAudioProcessorEditor::MIDISequencerAudioProcessorEditor (MIDISequen
     loopButton.onClick = [this]
     {
         audioProcessor.setLooping(loopButton.getToggleState());
+    };
+
+    // Overdub/Replace toggle
+    addAndMakeVisible(overdubButton);
+    overdubButton.setButtonText("Overdub");
+    overdubButton.setToggleState(audioProcessor.isOverdubMode(), juce::dontSendNotification);
+    overdubButton.onClick = [this]
+    {
+        audioProcessor.setOverdubMode(overdubButton.getToggleState());
+        overdubButton.setButtonText(overdubButton.getToggleState() ? "Overdub" : "Replace");
     };
     
     // Tempo slider
@@ -91,6 +95,13 @@ MIDISequencerAudioProcessorEditor::MIDISequencerAudioProcessorEditor (MIDISequen
     {
         audioProcessor.setLoopLength(loopLengthSlider.getValue());
     };
+    
+    // MIDI activity indicator
+    addAndMakeVisible(midiActivityLabel);
+    midiActivityLabel.setText("MIDI: No Input", juce::dontSendNotification);
+    midiActivityLabel.setJustificationType(juce::Justification::centred);
+    midiActivityLabel.setColour(juce::Label::backgroundColourId, juce::Colours::darkgrey);
+    midiActivityLabel.setColour(juce::Label::textColourId, juce::Colours::white);
     
     startTimerHz(10);
 }
@@ -128,7 +139,9 @@ void MIDISequencerAudioProcessorEditor::resized()
     clearButton.setBounds(topRow.removeFromLeft(buttonWidth));
     topRow.removeFromLeft(padding);
     loopButton.setBounds(topRow.removeFromLeft(buttonWidth));
-    
+    topRow.removeFromLeft(padding);
+    overdubButton.setBounds(topRow.removeFromLeft(buttonWidth));
+
     transportArea.removeFromTop(padding);
     auto bottomRow = transportArea.removeFromTop(buttonHeight);
     
@@ -141,6 +154,9 @@ void MIDISequencerAudioProcessorEditor::resized()
     bottomRow.removeFromLeft(5);
     loopLengthSlider.setBounds(bottomRow.removeFromLeft(150));
     
+    bottomRow.removeFromLeft(20);
+    midiActivityLabel.setBounds(bottomRow.removeFromLeft(150));
+    
     // Piano roll takes the rest
     pianoRoll.setBounds(bounds);
 }
@@ -150,4 +166,43 @@ void MIDISequencerAudioProcessorEditor::timerCallback()
     // Update button states
     playButton.setButtonText(audioProcessor.isPlaying() ? "Playing..." : "Play");
     recordButton.setButtonText(audioProcessor.isRecording() ? "Recording..." : "Record");
+
+    // Update MIDI activity indicator
+    if (audioProcessor.hasMidiActivity())
+    {
+        midiActivityLabel.setText("MIDI: Active", juce::dontSendNotification);
+        midiActivityLabel.setColour(juce::Label::backgroundColourId, juce::Colours::green.darker());
+    }
+    else
+    {
+        midiActivityLabel.setText("MIDI: No Input", juce::dontSendNotification);
+        midiActivityLabel.setColour(juce::Label::backgroundColourId, juce::Colours::darkgrey);
+    }
+}
+
+bool MIDISequencerAudioProcessorEditor::keyPressed(const juce::KeyPress& key)
+{
+    if (key == juce::KeyPress::spaceKey)
+    {
+        if (audioProcessor.isPlaying())
+        {
+            // Stop playback
+            audioProcessor.setPlaying(false);
+            audioProcessor.setRecording(false);
+        }
+        else if (audioProcessor.isRecording())
+        {
+            // Transition from recording to playback
+            audioProcessor.setRecording(false);
+            audioProcessor.setPlaying(true);
+        }
+        else
+        {
+            // Start playback
+            audioProcessor.setPlaying(true);
+        }
+        return true;
+    }
+
+    return false;
 }

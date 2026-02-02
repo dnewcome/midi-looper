@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_utils/juce_audio_utils.h>
+#include <atomic>
 
 //==============================================================================
 struct MidiNote
@@ -70,6 +71,9 @@ public:
     
     void setLooping(bool shouldLoop);
     bool isLooping() const { return looping; }
+
+    void setOverdubMode(bool overdub) { overdubMode = overdub; }
+    bool isOverdubMode() const { return overdubMode; }
     
     void setLoopLength(double beats) { loopLengthInBeats = beats; }
     double getLoopLength() const { return loopLengthInBeats; }
@@ -82,20 +86,25 @@ public:
     
     double getCurrentBeatPosition() const { return currentBeatPosition; }
     
+    bool hasMidiActivity() const { return midiActivityCounter.load() > 0; }
+    
 private:
     std::vector<MidiNote> notes;
     
     bool recording = false;
     bool playing = false;
     bool looping = true;
+    bool overdubMode = true;  // true = overdub, false = replace
     
     double currentTempo = 120.0;
     double loopLengthInBeats = 16.0;
     double currentBeatPosition = 0.0;
     double sampleRate = 44100.0;
     
-    // For recording
-    std::map<int, double> activeNotes;  // noteNumber -> startBeat
+    // For recording: noteNumber -> {startBeat, velocity}
+    std::map<int, std::pair<double, juce::uint8>> activeNotes;
+    
+    std::atomic<int> midiActivityCounter { 0 };  // Counts down from N to show activity
     
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MIDISequencerAudioProcessor)
 };

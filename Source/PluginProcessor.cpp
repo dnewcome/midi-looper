@@ -92,33 +92,90 @@ void MIDISequencerAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer
     int numSamples = buffer.getNumSamples();
     double beatsPerSample = (currentTempo / 60.0) / sampleRate;
     
+    // Pass through MIDI during recording so you can hear what you're playing
+    if (recording && !playing)
+    {
+        outputMidi = midiMessages;
+    }
+    
+    // Track MIDI activity (counter keeps it visible for ~200ms at 44.1kHz)
+    if (!midiMessages.isEmpty())
+        midiActivityCounter.store(10000);  // Reset counter when MIDI received
+    else if (midiActivityCounter.load() > 0)
+        midiActivityCounter.fetch_sub(numSamples);  // Decay over time
+    
     // Process incoming MIDI for recording
     if (recording)
     {
+        // In replace mode, delete notes as the playhead passes
+        if (!overdubMode)
+        {
+            double blockStartBeat = currentBeatPosition;
+            double blockEndBeat = currentBeatPosition + (numSamples * beatsPerSample);
+
+            // Handle loop wrap-around for replace mode
+            if (looping)
+            {
+                blockEndBeat = std::fmod(blockEndBeat, loopLengthInBeats);
+            }
+
+            // Remove notes that start within the current block's time range
+            notes.erase(
+                std::remove_if(notes.begin(), notes.end(),
+                    [blockStartBeat, blockEndBeat, this](const MidiNote& note) {
+                        if (blockEndBeat >= blockStartBeat)
+                        {
+                            // Normal case: no wrap-around
+                            return note.startTime >= blockStartBeat && note.startTime < blockEndBeat;
+                        }
+                        else
+                        {
+                            // Wrap-around case
+                            return note.startTime >= blockStartBeat || note.startTime < blockEndBeat;
+                        }
+                    }),
+                notes.end());
+        }
+
         for (const auto metadata : midiMessages)
         {
             auto message = metadata.getMessage();
             double beatTime = currentBeatPosition + (metadata.samplePosition * beatsPerSample);
-            
+
+            // Wrap beat time to loop length if looping
+            if (looping)
+            {
+                beatTime = std::fmod(beatTime, loopLengthInBeats);
+                if (beatTime < 0) beatTime += loopLengthInBeats;
+            }
+
             if (message.isNoteOn())
             {
                 int noteNumber = message.getNoteNumber();
-                activeNotes[noteNumber] = beatTime;
+                juce::uint8 velocity = message.getVelocity();
+                activeNotes[noteNumber] = {beatTime, velocity};
             }
             else if (message.isNoteOff())
             {
                 int noteNumber = message.getNoteNumber();
                 if (activeNotes.find(noteNumber) != activeNotes.end())
                 {
-                    double startTime = activeNotes[noteNumber];
+                    auto [startTime, velocity] = activeNotes[noteNumber];
                     double length = beatTime - startTime;
+                    if (length < 0 && looping) // Handle wrap-around
+                    {
+                        length += loopLengthInBeats;
+                    }
                     if (length > 0.01) // Minimum note length
                     {
-                        addNote(noteNumber, startTime, length, message.getVelocity());
+                        addNote(noteNumber, startTime, length, velocity);
                     }
                     activeNotes.erase(noteNumber);
                 }
             }
+
+            // Pass through MIDI input when recording so you can hear it
+            outputMidi.addEvent(message, metadata.samplePosition);
         }
     }
     
@@ -159,6 +216,16 @@ void MIDISequencerAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer
             }
         }
         
+        currentBeatPosition += numSamples * beatsPerSample;
+        
+        if (looping && currentBeatPosition >= loopLengthInBeats)
+        {
+            currentBeatPosition = std::fmod(currentBeatPosition, loopLengthInBeats);
+        }
+    }
+    else if (recording)
+    {
+        // When recording without playback, still advance the beat position
         currentBeatPosition += numSamples * beatsPerSample;
         
         if (looping && currentBeatPosition >= loopLengthInBeats)
@@ -213,16 +280,28 @@ void MIDISequencerAudioProcessor::clearAllNotes()
 
 void MIDISequencerAudioProcessor::setRecording(bool shouldRecord)
 {
+    if (shouldRecord && !recording)
+    {
+        // Starting recording - reset position to 0
+        currentBeatPosition = 0.0;
+    }
+    
     recording = shouldRecord;
+    
     if (!recording)
     {
         // Finish any active notes
-        for (const auto& [noteNumber, startTime] : activeNotes)
+        for (const auto& [noteNumber, noteData] : activeNotes)
         {
+            auto [startTime, velocity] = noteData;
             double length = currentBeatPosition - startTime;
+            if (length < 0 && looping) // Handle wrap-around
+            {
+                length += loopLengthInBeats;
+            }
             if (length > 0.01)
             {
-                addNote(noteNumber, startTime, length, 100);
+                addNote(noteNumber, startTime, length, velocity);
             }
         }
         activeNotes.clear();
@@ -232,8 +311,9 @@ void MIDISequencerAudioProcessor::setRecording(bool shouldRecord)
 void MIDISequencerAudioProcessor::setPlaying(bool shouldPlay)
 {
     playing = shouldPlay;
-    if (playing)
+    if (!playing && !recording)
     {
+        // Reset position when stopping (unless we're still recording)
         currentBeatPosition = 0.0;
     }
 }

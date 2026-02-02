@@ -16,6 +16,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void timerCallback() override;
+    bool keyPressed (const juce::KeyPress& key) override;
 
 private:
     MIDISequencerAudioProcessor& audioProcessor;
@@ -29,12 +30,15 @@ private:
     juce::TextButton clearButton;
     
     juce::ToggleButton loopButton;
+    juce::ToggleButton overdubButton;
     
     juce::Label tempoLabel;
     juce::Slider tempoSlider;
     
     juce::Label loopLengthLabel;
     juce::Slider loopLengthSlider;
+    
+    juce::Label midiActivityLabel;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MIDISequencerAudioProcessorEditor)
 };

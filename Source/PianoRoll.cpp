@@ -86,13 +86,15 @@ void PianoRoll::paint(juce::Graphics& g)
         }
     }
     
-    // Draw playback cursor
-    if (processor.isPlaying())
+    // Draw playback/recording cursor
+    if (processor.isPlaying() || processor.isRecording())
     {
         double beatPos = processor.getCurrentBeatPosition();
         float cursorX = static_cast<float>(beatPos * pixelsPerBeat) - scrollX;
-        
-        g.setColour(juce::Colours::red.withAlpha(0.7f));
+
+        // Red for recording, white for playback
+        g.setColour(processor.isRecording() ? juce::Colours::red.withAlpha(0.9f)
+                                            : juce::Colours::white.withAlpha(0.7f));
         g.drawLine(cursorX, 0, cursorX, static_cast<float>(bounds.getHeight()), 2.0f);
     }
     
@@ -266,7 +268,7 @@ void PianoRoll::mouseWheelMove(const juce::MouseEvent& event,
 
 void PianoRoll::timerCallback()
 {
-    if (processor.isPlaying())
+    if (processor.isPlaying() || processor.isRecording())
     {
         repaint();
     }
